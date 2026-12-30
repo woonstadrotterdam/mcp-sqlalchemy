@@ -4,16 +4,19 @@
 > Woonstad Rotterdam does not actively maintain this project anymore. Version 0.2.5 is the last planned release.
 
 > [!CAUTION]
-> In versions before 0.2.5, read-only mode does not stop all writes. Use version 0.2.5 or later, and connect with a database account that has no write permissions.
+> In versions before 0.2.5, read-only mode does not stop all writes. Use version 0.2.5 or later. If you need only read access, connect with a database account that has no write permissions.
 
 ## Alternatives
 
-These projects are actively maintained as of December 2026:
+These projects also connect AI assistants to databases. They were actively developed in the last months of 2026:
 
-- [DBHub](https://github.com/bytebase/dbhub) supports SQLite, PostgreSQL and MySQL. It can write by default, so [turn on read-only mode](https://dbhub.ai/docs/config/read-only-mode).
-- [MCP Toolbox for Databases](https://github.com/googleapis/mcp-toolbox) by Google supports PostgreSQL, MySQL and many other databases. Read [how it handles read-only access](https://github.com/googleapis/mcp-toolbox/blob/main/docs/en/documentation/configuration/security/read-only.md) first.
+- [DBHub](https://github.com/bytebase/dbhub): supports SQLite, PostgreSQL, MySQL and other databases.
+- [MCP Toolbox for Databases](https://github.com/googleapis/mcp-toolbox) by Google: supports PostgreSQL, MySQL and many other databases, and lets you define your own tools.
+- [MCP Alchemy](https://github.com/runekaagaard/mcp-alchemy): also uses SQLAlchemy, and supports SQLite, PostgreSQL, MySQL and other databases.
 
-Woonstad Rotterdam has no connection with these projects and did not do a security review of them. Always use a database account without write permissions.
+This server is read-only by default, but an alternative can have write access by default. Check this before you connect it to your data.
+
+Woonstad Rotterdam has no connection with these projects and did not do a security review of them.
 
 ## About This Server
 
