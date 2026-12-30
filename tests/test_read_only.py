@@ -23,3 +23,16 @@ def test_read_only_mode_blocks_write_that_starts_with_with(tmp_path, tool):
 
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT email FROM users").fetchall() == [("original",)]
+
+
+def test_statement_behind_nested_comment_is_rejected():
+    # PostgreSQL supports nested comments and executes the COPY statement
+    sql = "/* /* */ select */ COPY users TO PROGRAM 'command'"
+
+    async def attack():
+        server = SQLAlchemyMCP(database_url="sqlite://")
+        result = await server.call_tool("execute_read_query", {"sql": sql})
+        await server.close()
+        return str(result)
+
+    assert "Only read-only queries" in asyncio.run(attack())

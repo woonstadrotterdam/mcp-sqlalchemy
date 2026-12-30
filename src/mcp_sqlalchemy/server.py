@@ -12,6 +12,7 @@ from typing import Dict, List, Optional
 
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from sqlalchemy import column, event, func, inspect, literal_column, select, table, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -33,6 +34,12 @@ READ_ONLY_DRIVERS = ("aiosqlite", "asyncpg", "aiomysql")
 MYSQL_COM_SET_OPTION = 0x1B
 MYSQL_OPTION_MULTI_STATEMENTS_OFF = 1
 
+# INTO OUTFILE and INTO DUMPFILE, also with comments between the words
+MYSQL_WRITE_FILE = re.compile(
+    r"\binto(?:\s|/\*(?:(?!\*/).)*\*/|(?:--|#)[^\n]*\n)*(?:outfile|dumpfile)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
 
 class SQLAlchemyMCP(FastMCP):
     """MCP server for SQLAlchemy database interactions."""
@@ -47,6 +54,7 @@ class SQLAlchemyMCP(FastMCP):
         max_query_timeout: int = DEFAULT_MAX_QUERY_TIMEOUT,
         max_result_rows: int = DEFAULT_MAX_RESULT_ROWS,
         read_only_mode: bool = DEFAULT_READ_ONLY_MODE,
+        allowed_hosts: Optional[List[str]] = None,
     ):
         """
         Initialize SQLAlchemy MCP server.
@@ -60,11 +68,25 @@ class SQLAlchemyMCP(FastMCP):
             max_query_timeout: Maximum query execution time in seconds
             max_result_rows: Maximum number of rows to return
             read_only_mode: If True, only allow read operations
+            allowed_hosts: Extra Host header values to accept in HTTP mode, for
+                example "mcp.example.com" behind a reverse proxy
         """
         # Build FastMCP constructor arguments, only including port if provided
         fastmcp_kwargs = {"name": name, "stateless_http": stateless_http, "host": host}
         if port is not None:
             fastmcp_kwargs["port"] = port
+        if allowed_hosts:
+            # An explicit list replaces the localhost defaults of FastMCP
+            hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*", *allowed_hosts]
+            fastmcp_kwargs["transport_security"] = TransportSecuritySettings(
+                enable_dns_rebinding_protection=True,
+                allowed_hosts=hosts,
+                allowed_origins=[
+                    f"{scheme}://{item}"
+                    for item in hosts
+                    for scheme in ("http", "https")
+                ],
+            )
 
         super().__init__(**fastmcp_kwargs)
 
@@ -193,7 +215,6 @@ class SQLAlchemyMCP(FastMCP):
                 await connection.execution_options(postgresql_readonly=True)
                 yield connection
             elif self.driver == "aiomysql":
-                await self._setup_mysql_session(connection)
                 await connection.execute(text("START TRANSACTION READ ONLY"))
                 yield connection
             else:
@@ -202,9 +223,40 @@ class SQLAlchemyMCP(FastMCP):
                     yield connection
                 finally:
                     # The pool can give this connection to execute_query. After a
-                    # timeout, the pool discards the connection.
-                    if not connection.invalidated:
+                    # timeout, the pool discards the connection. In read-only mode
+                    # the protection stays on, because an in-memory database shares
+                    # one connection between simultaneous queries.
+                    if not self.read_only_mode and not connection.invalidated:
                         await connection.execute(text("PRAGMA query_only = OFF"))
+
+    def _inspection_connection(self):
+        """Open a connection for the tools that only read tables and schemas.
+
+        These tools also work with drivers that cannot enforce read-only queries.
+        """
+        if self.driver in READ_ONLY_DRIVERS:
+            return self._read_only_connection()
+        return self.engine.connect()
+
+    @staticmethod
+    def _strip_leading_comments(sql: str) -> Optional[str]:
+        """Remove the comments before the first keyword.
+
+        Returns None if databases can disagree about where a comment ends. A
+        statement can then hide behind a comment.
+        """
+        sql = sql.strip()
+        while sql.startswith(("--", "/*")):
+            is_line_comment = sql.startswith("--")
+            comment, end, sql = sql[2:].partition("\n" if is_line_comment else "*/")
+            if not end:
+                return None
+            # PostgreSQL ends a line comment at a carriage return, and it
+            # supports nested block comments
+            if ("\r" in comment.rstrip("\r")) if is_line_comment else ("/*" in comment):
+                return None
+            sql = sql.strip()
+        return sql
 
     def _is_read_only_query(self, sql: str) -> bool:
         """Check if a query starts as a read-only query.
@@ -219,11 +271,14 @@ class SQLAlchemyMCP(FastMCP):
         if re.search(r"/\*M?!", sql):
             return False
 
-        sql_lower = sql.strip().lower()
-        # Remove comments and normalize whitespace
-        sql_lower = re.sub(r"--.*", "", sql_lower)
-        sql_lower = re.sub(r"/\*.*?\*/", "", sql_lower, flags=re.DOTALL)
-        sql_lower = " ".join(sql_lower.split())
+        # MySQL can write a file on the database server in a read-only transaction
+        if self.driver == "aiomysql" and MYSQL_WRITE_FILE.search(sql):
+            return False
+
+        statement = self._strip_leading_comments(sql)
+        if statement is None:
+            return False
+        sql_lower = statement.lower()
 
         read_only_patterns = ["select", "show", "describe", "explain", "with"]
         destructive_patterns = [
@@ -285,7 +340,7 @@ class SQLAlchemyMCP(FastMCP):
         @self.resource("schema://")
         async def get_schema_list() -> str:
             """List all schemas in the database."""
-            async with self.engine.connect() as conn:
+            async with self._inspection_connection() as conn:
 
                 def get_schemas(sync_conn):
                     inspector = inspect(sync_conn)
@@ -302,7 +357,7 @@ class SQLAlchemyMCP(FastMCP):
                 return f"Error: Invalid schema name '{schema_name}'"
 
             try:
-                async with self.engine.connect() as conn:
+                async with self._inspection_connection() as conn:
 
                     def get_tables(sync_conn):
                         inspector = inspect(sync_conn)
@@ -328,7 +383,7 @@ class SQLAlchemyMCP(FastMCP):
                 return f"Error: Invalid table name '{table_name}'"
 
             try:
-                async with self.engine.connect() as conn:
+                async with self._inspection_connection() as conn:
 
                     def get_table_details(sync_conn):
                         inspector = inspect(sync_conn)
@@ -408,7 +463,7 @@ class SQLAlchemyMCP(FastMCP):
                 return f"Error: Invalid schema name '{schema_name}'"
 
             try:
-                async with self.engine.connect() as conn:
+                async with self._inspection_connection() as conn:
 
                     def get_tables_and_views(sync_conn):
                         inspector = inspect(sync_conn)
@@ -472,6 +527,9 @@ class SQLAlchemyMCP(FastMCP):
 
             try:
                 async with self._read_only_connection() as connection:
+                    # Set up MySQL session timeout if needed
+                    await self._setup_mysql_session(connection)
+
                     # Execute query with appropriate timeout handling
                     result = await self._execute_with_timeout(connection, text(sql))
 
@@ -636,7 +694,7 @@ class SQLAlchemyMCP(FastMCP):
                 String listing of all available schemas
             """
             try:
-                async with self.engine.connect() as conn:
+                async with self._inspection_connection() as conn:
 
                     def get_schemas(sync_conn):
                         inspector = inspect(sync_conn)
@@ -676,7 +734,7 @@ class SQLAlchemyMCP(FastMCP):
                 String representation of table relationships
             """
             try:
-                async with self.engine.connect() as conn:
+                async with self._inspection_connection() as conn:
 
                     def get_relationships(sync_conn):
                         inspector = inspect(sync_conn)
@@ -836,7 +894,7 @@ class SQLAlchemyMCP(FastMCP):
                 return f"Error: Invalid schema name '{schema_name}'"
 
             try:
-                async with self.engine.connect() as conn:
+                async with self._inspection_connection() as conn:
 
                     def get_tables(sync_conn):
                         inspector = inspect(sync_conn)
@@ -907,7 +965,7 @@ class SQLAlchemyMCP(FastMCP):
                 return f"Error: Invalid schema name '{schema_name}'"
 
             try:
-                async with self.engine.connect() as conn:
+                async with self._inspection_connection() as conn:
 
                     def get_table_structure(sync_conn):
                         inspector = inspect(sync_conn)
@@ -1013,7 +1071,7 @@ class SQLAlchemyMCP(FastMCP):
             limit = self._validate_limit(limit)
 
             try:
-                async with self.engine.connect() as conn:
+                async with self._inspection_connection() as conn:
                     # Build safe query using SQLAlchemy constructs
                     table_obj = table(table_name, schema=schema_name)
                     stmt = (
@@ -1090,7 +1148,7 @@ class SQLAlchemyMCP(FastMCP):
             limit = self._validate_limit(limit)
 
             try:
-                async with self.engine.connect() as conn:
+                async with self._inspection_connection() as conn:
 
                     def check_column(sync_conn):
                         inspector = inspect(sync_conn)

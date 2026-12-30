@@ -128,7 +128,7 @@ This will open a web interface where you can test the connection and explore you
 
 | Method | Pros | Cons | Best For |
 |--------|------|------|----------|
-| **uvx** | Simple install, automatic updates, works anywhere | Requires internet, need `[extra]` syntax for PostgreSQL/MySQL | Most users |
+| **uvx** | Simple install, works anywhere | Requires internet, need `[extra]` syntax for PostgreSQL/MySQL | Most users |
 | **Local** | Works offline, can modify code, full control, easy dependency management | Manual updates, manage dependencies | Developers |
 
 ### Updating Your Installation
@@ -136,9 +136,11 @@ This will open a web interface where you can test the connection and explore you
 **For uvx installations:**
 
 ```bash
-# Updates happen automatically when you restart your AI assistant
-# Or force update with:
-uvx mcp-sqlalchemy
+# uvx keeps the version that it installed first. Get the latest version with:
+uvx mcp-sqlalchemy@latest
+
+# With PostgreSQL or MySQL support:
+uvx "mcp-sqlalchemy[all]@latest"
 ```
 
 **For local installations:**
@@ -251,7 +253,13 @@ MCP_READ_ONLY=true
 
 # Set default schema (PostgreSQL)
 DB_SCHEMA_NAME=public
+
+# Accept extra Host headers in HTTP mode, separated by commas
+MCP_ALLOWED_HOSTS=mcp.example.com
 ```
+
+> [!NOTE]
+> In HTTP mode on `127.0.0.1`, the server accepts only requests with a localhost `Host` header. This is new in version 0.2.5. If you use a reverse proxy, set `MCP_ALLOWED_HOSTS` or `--allowed-hosts` to the host name that the proxy sends. If the header contains a port, include it, or use `mcp.example.com:*`.
 
 ## Troubleshooting
 
