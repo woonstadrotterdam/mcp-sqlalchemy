@@ -6,6 +6,17 @@
 > [!CAUTION]
 > In versions before 0.2.5, read-only mode does not stop all writes. Use version 0.2.5 or later, and connect with a database account that has no write permissions.
 
+## Alternatives
+
+These projects are actively maintained as of December 2026:
+
+- [DBHub](https://github.com/bytebase/dbhub) supports SQLite, PostgreSQL and MySQL. It can write by default, so [turn on read-only mode](https://dbhub.ai/docs/config/read-only-mode).
+- [MCP Toolbox for Databases](https://github.com/googleapis/mcp-toolbox) by Google supports PostgreSQL, MySQL and many other databases. Read [how it handles read-only access](https://github.com/googleapis/mcp-toolbox/blob/main/docs/en/documentation/configuration/security/read-only.md) first.
+
+Woonstad Rotterdam has no connection with these projects and did not do a security review of them. Always use a database account without write permissions.
+
+## About This Server
+
 A Model Context Protocol (MCP) server that enables AI assistants to interact with your databases safely and efficiently. Connect to SQLite, PostgreSQL, or MySQL databases and let AI help you explore schemas, query data, and analyze your database structure.
 
 > [!NOTE]
