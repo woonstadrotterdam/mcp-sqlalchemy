@@ -34,11 +34,9 @@ READ_ONLY_DRIVERS = ("aiosqlite", "asyncpg", "aiomysql")
 MYSQL_COM_SET_OPTION = 0x1B
 MYSQL_OPTION_MULTI_STATEMENTS_OFF = 1
 
-# INTO OUTFILE and INTO DUMPFILE, also with comments between the words
-MYSQL_WRITE_FILE = re.compile(
-    r"\binto(?:\s|/\*(?:(?!\*/).)*\*/|(?:--|#)[^\n]*\n)*(?:outfile|dumpfile)\b",
-    re.IGNORECASE | re.DOTALL,
-)
+# SELECT ... INTO OUTFILE and INTO DUMPFILE. This also matches these words in a
+# string, because a precise match needs a full SQL parser.
+MYSQL_WRITE_FILE = re.compile(r"\b(?:outfile|dumpfile)\b", re.IGNORECASE)
 
 
 class SQLAlchemyMCP(FastMCP):
