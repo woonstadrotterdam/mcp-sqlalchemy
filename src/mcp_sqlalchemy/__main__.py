@@ -86,6 +86,11 @@ def main():
         help="Run HTTP server in stateless mode (only used with --http)",
     )
 
+    parser.add_argument(
+        "--allowed-hosts",
+        help="Comma-separated Host header values to accept in addition to localhost, for example behind a reverse proxy (or set MCP_ALLOWED_HOSTS, only used with --http)",
+    )
+
     # Security configuration options
     parser.add_argument(
         "--max-query-timeout",
@@ -139,6 +144,8 @@ def main():
             "on",
         )
 
+    allowed_hosts = args.allowed_hosts or os.getenv("MCP_ALLOWED_HOSTS", "")
+
     # Create the MCP server with appropriate transport settings
     # Only pass port if HTTP mode is enabled
     server_kwargs = {
@@ -149,6 +156,9 @@ def main():
         "max_query_timeout": max_query_timeout,
         "max_result_rows": max_result_rows,
         "read_only_mode": read_only_mode,
+        "allowed_hosts": [
+            host.strip() for host in allowed_hosts.split(",") if host.strip()
+        ],
     }
 
     # Only add port if we're using HTTP transport
