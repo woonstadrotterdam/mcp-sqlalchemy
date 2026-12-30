@@ -1,6 +1,6 @@
 [project]
 name = "mcp-sqlalchemy"
-version = "0.2.4"
+version = "0.2.5"
 description = "MCP server for SQLAlchemy database interactions - supports SQLite, PostgreSQL, and MySQL"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,9 +21,9 @@ classifiers = [
 dependencies = [
     "aiosqlite==0.21.0",
     "greenlet==3.2.3",
-    "mcp[cli]==1.13.1",
+    "mcp[cli]==1.30.0",
     "sqlalchemy==2.0.42",
-    "python-dotenv==1.1.1",
+    "python-dotenv==1.2.2",
 ]
 
 [project.optional-dependencies]
@@ -46,4 +46,5 @@ where = ["src"]
 [dependency-groups]
 dev = [
     "pre-commit==4.2.0",
+    "pytest==8.4.2",
 ]

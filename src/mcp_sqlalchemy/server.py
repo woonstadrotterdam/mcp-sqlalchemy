@@ -6,12 +6,14 @@ import asyncio
 import logging
 import os
 import re
+import struct
+from contextlib import asynccontextmanager
 from typing import Dict, List, Optional
 
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from sqlalchemy import column, func, inspect, literal_column, select, table, text
+from sqlalchemy import column, event, func, inspect, literal_column, select, table, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -22,6 +24,14 @@ load_dotenv()
 DEFAULT_MAX_QUERY_TIMEOUT = 30
 DEFAULT_MAX_RESULT_ROWS = 25
 DEFAULT_READ_ONLY_MODE = True
+
+# Drivers for which the database itself can enforce a read-only query. Each of
+# them runs one statement per call, so a query cannot leave the transaction.
+READ_ONLY_DRIVERS = ("aiosqlite", "asyncpg", "aiomysql")
+
+# MySQL protocol command that turns off multiple statements in one query
+MYSQL_COM_SET_OPTION = 0x1B
+MYSQL_OPTION_MULTI_STATEMENTS_OFF = 1
 
 
 class SQLAlchemyMCP(FastMCP):
@@ -118,6 +128,17 @@ class SQLAlchemyMCP(FastMCP):
             connect_args=connect_args,
         )
 
+        self.driver = self.engine.dialect.driver
+        if self.read_only_mode and self.driver not in READ_ONLY_DRIVERS:
+            raise ValueError(
+                f"Read-only mode is not supported for driver '{self.driver}'. "
+                f"Supported drivers: {', '.join(READ_ONLY_DRIVERS)}"
+            )
+        if self.driver == "aiomysql":
+            event.listen(
+                self.engine.sync_engine, "connect", self._disable_multi_statements
+            )
+
         # Store database type for timeout handling
         self.is_mysql = self.database_url.startswith(
             ("mysql+aiomysql://", "mysql+asyncmy://")
@@ -141,9 +162,61 @@ class SQLAlchemyMCP(FastMCP):
             return 10
         return min(limit, self.max_result_rows)
 
+    @staticmethod
+    def _disable_multi_statements(dbapi_connection, _connection_record):
+        """Make the MySQL server refuse more than one statement in one query.
+
+        aiomysql always turns this on. Without this step, a query such as
+        "SELECT 1; COMMIT; DELETE ..." leaves the read-only transaction.
+        """
+
+        async def disable(connection):
+            await connection._execute_command(
+                MYSQL_COM_SET_OPTION,
+                struct.pack("<H", MYSQL_OPTION_MULTI_STATEMENTS_OFF),
+            )
+            # Raises an error if the server refuses the command
+            await connection._read_packet()
+
+        dbapi_connection.run_async(disable)
+
+    @asynccontextmanager
+    async def _read_only_connection(self):
+        """Open a connection on which the database refuses all writes."""
+        if self.driver not in READ_ONLY_DRIVERS:
+            raise ValueError(
+                f"Read-only queries are not supported for driver '{self.driver}'"
+            )
+
+        async with self.engine.connect() as connection:
+            if self.driver == "asyncpg":
+                await connection.execution_options(postgresql_readonly=True)
+                yield connection
+            elif self.driver == "aiomysql":
+                await self._setup_mysql_session(connection)
+                await connection.execute(text("START TRANSACTION READ ONLY"))
+                yield connection
+            else:
+                await connection.execute(text("PRAGMA query_only = ON"))
+                try:
+                    yield connection
+                finally:
+                    # The pool can give this connection to execute_query. After a
+                    # timeout, the pool discards the connection.
+                    if not connection.invalidated:
+                        await connection.execute(text("PRAGMA query_only = OFF"))
+
     def _is_read_only_query(self, sql: str) -> bool:
-        """Check if query is read-only."""
+        """Check if a query starts as a read-only query.
+
+        This check gives an early and clear error message. It is not the
+        protection: _read_only_connection makes the database refuse writes.
+        """
         if not sql or not isinstance(sql, str):
+            return False
+
+        # MySQL and MariaDB execute the content of these comments
+        if re.search(r"/\*M?!", sql):
             return False
 
         sql_lower = sql.strip().lower()
@@ -398,10 +471,7 @@ class SQLAlchemyMCP(FastMCP):
                 return "Error: Only read-only queries (SELECT, SHOW, DESCRIBE, EXPLAIN, WITH) are allowed in this tool. Use execute_query for write operations."
 
             try:
-                async with self.engine.connect() as connection:
-                    # Set up MySQL session timeout if needed
-                    await self._setup_mysql_session(connection)
-
+                async with self._read_only_connection() as connection:
                     # Execute query with appropriate timeout handling
                     result = await self._execute_with_timeout(connection, text(sql))
 
@@ -478,6 +548,9 @@ class SQLAlchemyMCP(FastMCP):
             # Check if read-only mode is enabled and query is not read-only
             if self.read_only_mode and not self._is_read_only_query(sql):
                 return "Error: Only read-only queries are allowed in read-only mode."
+
+            if self.read_only_mode:
+                return await execute_read_query(sql)
 
             try:
                 async with self.engine.connect() as connection:

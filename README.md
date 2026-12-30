@@ -1,5 +1,11 @@
 # SQLAlchemy MCP Server 🧙
 
+> [!WARNING]
+> Woonstad Rotterdam does not actively maintain this project anymore. Version 0.2.5 is the last planned release.
+
+> [!CAUTION]
+> In versions before 0.2.5, read-only mode does not stop all writes. Use version 0.2.5 or later, and connect with a database account that has no write permissions.
+
 A Model Context Protocol (MCP) server that enables AI assistants to interact with your databases safely and efficiently. Connect to SQLite, PostgreSQL, or MySQL databases and let AI help you explore schemas, query data, and analyze your database structure.
 
 > [!NOTE]
@@ -47,7 +53,7 @@ The server provides 8 powerful tools for database interaction:
 - **Automatic Input Validation**: All table/column names are validated against SQL injection
 - **Result Limits**: Default maximum of 25 rows returned (configurable)
 - **Query Timeout**: Automatic timeout after 30 seconds (configurable)
-- **Read-Only Mode**: When enabled, blocks all write operations
+- **Read-Only Mode**: When enabled, the database refuses writes to tables
 - **Smart Query Detection**: Automatically categorizes queries as safe or destructive
 
 > [!TIP]
@@ -80,7 +86,7 @@ Add to your AI assistant's MCP configuration:
       ],
       "env": {
         "DATABASE_URL": "sqlite:////absolute/path/to/database.db",
-        "READ_ONLY_MODE": "true"
+        "MCP_READ_ONLY": "true"
       }
     }
   }
@@ -186,18 +192,22 @@ DATABASE_URL="mysql://user:password@mysql.example.com:3306/dbname"
 
 ### Read-Only Mode (Recommended)
 
-Read-only mode is enabled by default to prevent any data modifications:
+Read-only mode is enabled by default. The database itself refuses writes to tables:
 
-```python
-# The server automatically detects and blocks:
-# - INSERT, UPDATE, DELETE statements
-# - DROP, CREATE, ALTER statements
-# - Any potentially destructive operations
-```
+| Database | Protection |
+|----------|------------|
+| **SQLite** | `PRAGMA query_only` |
+| **PostgreSQL** | A `READ ONLY` transaction for each query |
+| **MySQL** | A `READ ONLY` transaction for each query, and only one statement in a query |
+
+Read-only mode supports the drivers `aiosqlite`, `asyncpg` and `aiomysql`. With a different driver, the server does not start in read-only mode.
+
+> [!IMPORTANT]
+> Always connect with a database account that has only the permissions it needs. Read-only mode does not stop functions that work outside the tables of the database. Examples are functions that write files on the database server or that connect to a different database.
 
 ### Automatic Protections
 
-- **Query Validation**: Blocks dangerous SQL patterns
+- **Query Validation**: Rejects queries that do not start as a read-only query
 - **Result Limits**: Prevents overwhelming responses (default: 25 rows)
 - **Read-Only by Default**: Safe mode enabled by default
 - **Timeout Protection**: Queries timeout after 30 seconds
@@ -231,13 +241,13 @@ You can customize the server behavior:
 
 ```bash
 # Set maximum rows returned per query
-MAX_RESULT_ROWS=50
+MCP_MAX_RESULT_ROWS=50
 
 # Set query timeout (seconds)
-MAX_QUERY_TIMEOUT=60
+MCP_MAX_QUERY_TIMEOUT=60
 
 # Enable read-only mode
-READ_ONLY_MODE=true
+MCP_READ_ONLY=true
 
 # Set default schema (PostgreSQL)
 DB_SCHEMA_NAME=public
